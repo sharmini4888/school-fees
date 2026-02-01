@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: school_fees_db_dev
+    environment:
+      POSTGRES_USER: ${DB_USER:-school_fees_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-school_fees_password}
+      POSTGRES_DB: ${DB_NAME:-school_fees_dev}
+    volumes:
+      - postgres_data_dev:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-school_fees_user}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - school_fees_network_dev
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: school_fees_backend_dev
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-school_fees_user}:${DB_PASSWORD:-school_fees_password}@postgres:5432/${DB_NAME:-school_fees_dev}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-key-change-in-production-min-32-chars}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      APP_NAME: ${APP_NAME:-School Fees Determination}
+      ENVIRONMENT: development
+      ALLOWED_ORIGINS: http://localhost:5173,http://localhost:3000
+      LOG_LEVEL: DEBUG
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount source code for hot reload
+      - ./backend/app:/app/app:ro
+      - ./backend/alembic:/app/alembic:ro
+      - ./backend/alembic.ini:/app/alembic.ini:ro
+    networks:
+      - school_fees_network_dev
+    # Development mode with auto-reload
+    command: >
+      sh -c "
+        alembic upgrade head &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+      "
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.dev
+      target: development
+    container_name: school_fees_frontend_dev
+    environment:
+      VITE_API_URL: http://localhost:8000
+      VITE_APP_NAME: School Fees Determination (Dev)
+    depends_on:
+      - backend
+    ports:
+      - "5173:5173"
+    volumes:
+      # Mount source code for hot reload
+      - ./frontend/src:/app/src:ro
+      - ./frontend/public:/app/public:ro
+      - ./frontend/index.html:/app/index.html:ro
+      - ./frontend/vite.config.ts:/app/vite.config.ts:ro
+      - ./frontend/tsconfig.json:/app/tsconfig.json:ro
+      - ./frontend/tailwind.config.js:/app/tailwind.config.js:ro
+      - ./frontend/postcss.config.js:/app/postcss.config.js:ro
+    networks:
+      - school_fees_network_dev
+    command: npm run dev -- --host 0.0.0.0
+
+volumes:
+  postgres_data_dev:
+    driver: local
+
+networks:
+  school_fees_network_dev:
+    driver: bridge

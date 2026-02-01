@@ -1,0 +1,73 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: school_fees_db
+    environment:
+      POSTGRES_USER: ${DB_USER:-school_fees_user}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-school_fees_password}
+      POSTGRES_DB: ${DB_NAME:-school_fees}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-school_fees_user}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - school_fees_network
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: school_fees_backend
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-school_fees_user}:${DB_PASSWORD:-school_fees_password}@postgres:5432/${DB_NAME:-school_fees}
+      SECRET_KEY: ${SECRET_KEY}
+      ALGORITHM: ${ALGORITHM:-HS256}
+      ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+      REFRESH_TOKEN_EXPIRE_DAYS: ${REFRESH_TOKEN_EXPIRE_DAYS:-7}
+      APP_NAME: ${APP_NAME:-School Fees Determination}
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    networks:
+      - school_fees_network
+    restart: unless-stopped
+    # Run migrations on startup
+    command: >
+      sh -c "
+        alembic upgrade head &&
+        uvicorn app.main:app --host 0.0.0.0 --port 8000
+      "
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: school_fees_frontend
+    depends_on:
+      - backend
+    ports:
+      - "5173:80"
+    networks:
+      - school_fees_network
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+    driver: local
+
+networks:
+  school_fees_network:
+    driver: bridge
